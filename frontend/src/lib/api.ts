@@ -20,9 +20,8 @@ import type {
   WatchlistItemRead,
 } from "./types";
 
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
-).replace(/\/$/, "");
+// Same-origin Next.js App Router API routes (/api/v1/*)
+const API_BASE = "/api";
 
 async function requestJson<T>(path: string, init?: RequestInit, token?: string | null): Promise<T> {
   const headers: Record<string, string> = {

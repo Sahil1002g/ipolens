@@ -1,0 +1,27 @@
+name: Live IPO Sync
+
+on:
+  schedule:
+    # Runs every 30 minutes to refresh live IPO data directly in your hosted PostgreSQL DB
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_SSL: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package.json
+      - run: npm install
+      - name: Initialize schema & sync live IPO data
+        run: npm run sync:live
