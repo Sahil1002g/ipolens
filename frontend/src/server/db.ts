@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import mysql from "mysql2/promise";
 import pg from "pg";
 import { serverConfig } from "./config";
 import { GLOSSARY_SEED } from "./data/glossary";
@@ -19,7 +20,10 @@ export interface DbRow {
   [key: string]: unknown;
 }
 
+export type DatabaseEngine = "postgresql" | "mysql" | "sqlite";
+
 export interface DbClient {
+  dbType: DatabaseEngine;
   isPostgres: boolean;
   query<T extends DbRow = DbRow>(sql: string, params?: unknown[]): Promise<T[]>;
   queryOne<T extends DbRow = DbRow>(sql: string, params?: unknown[]): Promise<T | null>;
@@ -53,15 +57,23 @@ function adaptParamsForPostgres(params: unknown[]): unknown[] {
   });
 }
 
-function readSchemaSql(): string {
+function readSchemaFile(filename: string): string {
   const candidates = [
-    path.resolve(process.cwd(), "sql", "schema.sql"),
-    path.resolve(process.cwd(), "frontend", "sql", "schema.sql"),
+    path.resolve(process.cwd(), "sql", filename),
+    path.resolve(process.cwd(), "frontend", "sql", filename),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return fs.readFileSync(p, "utf8");
   }
-  throw new Error("Could not locate sql/schema.sql");
+  throw new Error(`Could not locate sql/${filename}`);
+}
+
+function readSchemaSql(): string {
+  return readSchemaFile("schema.sql");
+}
+
+function readMysqlSchemaSql(): string {
+  return readSchemaFile("schema.mysql.sql");
 }
 
 function getSqliteSchema(): string {
@@ -75,6 +87,7 @@ function getSqliteSchema(): string {
 }
 
 class PostgresClient implements DbClient {
+  dbType: DatabaseEngine = "postgresql";
   isPostgres = true;
   private pool: pg.Pool;
 
@@ -131,7 +144,69 @@ interface SqliteDbLike {
   close(): void;
 }
 
+class MysqlClient implements DbClient {
+  dbType: DatabaseEngine = "mysql";
+  isPostgres = false;
+  private pool: mysql.Pool;
+  private url: string;
+
+  constructor(url: string) {
+    this.url = url.replace(/^mysql2:\/\//i, "mysql://");
+    this.pool = mysql.createPool({
+      uri: this.url,
+      waitForConnections: true,
+      connectionLimit: 5,
+      queueLimit: 0,
+      charset: "utf8mb4",
+    });
+  }
+
+  async query<T extends DbRow = DbRow>(sql: string, params: unknown[] = []): Promise<T[]> {
+    const adapted = adaptSqlForSqlite(sql, params);
+    const [rows] = await this.pool.query(adapted.sql, adapted.params);
+    return (Array.isArray(rows) ? rows : []) as T[];
+  }
+
+  async queryOne<T extends DbRow = DbRow>(sql: string, params: unknown[] = []): Promise<T | null> {
+    const rows = await this.query<T>(sql, params);
+    return rows[0] ?? null;
+  }
+
+  async execute(sql: string, params: unknown[] = []): Promise<void> {
+    const adapted = adaptSqlForSqlite(sql, params);
+    await this.pool.execute(adapted.sql, adapted.params as mysql.ExecuteValues);
+  }
+
+  async initSchema(): Promise<void> {
+    // Open a one-off connection with multipleStatements to execute schema.mysql.sql safely
+    const conn = await mysql.createConnection({
+      uri: this.url,
+      multipleStatements: true,
+      charset: "utf8mb4",
+    });
+    try {
+      await conn.query(readMysqlSchemaSql());
+    } finally {
+      await conn.end();
+    }
+  }
+
+  async ping(): Promise<boolean> {
+    try {
+      await this.pool.query("SELECT 1");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+}
+
 class SqliteClient implements DbClient {
+  dbType: DatabaseEngine = "sqlite";
   isPostgres = false;
   private db: SqliteDbLike;
 
@@ -204,6 +279,9 @@ class SqliteClient implements DbClient {
 export function createDbClient(url: string = serverConfig.databaseUrl): DbClient {
   if (/^postgres(ql)?:\/\//i.test(url)) {
     return new PostgresClient(url);
+  }
+  if (/^mysql2?:\/\//i.test(url)) {
+    return new MysqlClient(url);
   }
   return new SqliteClient(url);
 }

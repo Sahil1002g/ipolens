@@ -11,7 +11,7 @@ export async function GET() {
   return NextResponse.json({
     status: dbOk ? "ok" : "degraded",
     database: dbOk ? "ok" : "error",
-    database_engine: client.isPostgres ? "postgresql" : "sqlite",
+    database_engine: client.dbType,
     runtime: "nextjs-app-router",
     environment: serverConfig.environment,
     timestamp: nowIso(),
