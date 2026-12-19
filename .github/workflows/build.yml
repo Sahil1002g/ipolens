@@ -1,0 +1,50 @@
+
+name: IPOLens Production Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build Next.js
+        working-directory: frontend
+        run: |
+          export RAYON_NUM_THREADS=1
+          npm run build
+
+      - name: Prepare standalone deployment
+        working-directory: frontend
+        run: |
+          mkdir -p .next/standalone/.next
+          cp -a .next/static .next/standalone/.next/static
+
+          if [ -d public ]; then
+            cp -a public .next/standalone/public
+          fi
+
+      - name: Upload production build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipolens-production
+          path: frontend/.next/standalone/
+          retention-days: 7
